@@ -259,9 +259,19 @@ def validate_descriptor(
     Missing metadata is allowed here; use collect_production_metadata_issues
     to determine whether the descriptor is ready to enter production resolution.
     """
+    descriptor_version = descriptor.get("descriptor_version")
+    schema_name = {
+        "1.0.0": "marketplace-app-descriptor-v1.schema.json",
+        "2.0.0": "marketplace-app-descriptor-v2.schema.json",
+    }.get(descriptor_version)
+    if schema_name is None:
+        raise DescriptorValidationError(
+            f"Unsupported Marketplace App Descriptor version: {descriptor_version!r}"
+        )
+
     errors = _schema_errors(
         descriptor,
-        schema_dir / "marketplace-app-descriptor-v1.schema.json",
+        schema_dir / schema_name,
         schema_dir / "dependency-v1.schema.json",
     )
     if errors:
