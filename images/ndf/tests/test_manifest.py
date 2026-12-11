@@ -2410,10 +2410,12 @@ class TestDescriptorLockIdentity:
                 "_resolved_ref": "refs/tags/release-4",
                 "_app_id": "example_app",
                 "_release_version": "4.2.1",
+                "_source_ref": "marketplace-branch-4",
                 "_descriptor_path": "images/ndf/descriptors/apps/example_app.json",
                 "_descriptor_sha256": "c" * 64,
                 "app_id": "example_app",
                 "release_version": "4.2.1",
+                "source_ref": "marketplace-branch-4",
                 "descriptor": "images/ndf/descriptors/apps/example_app.json",
                 "descriptor_sha256": "c" * 64,
                 "package_dependencies": [],
@@ -2426,6 +2428,7 @@ class TestDescriptorLockIdentity:
 
         assert locked["app_id"] == "example_app"
         assert locked["release_version"] == "4.2.1"
+        assert locked["source_ref"] == "marketplace-branch-4"
         assert locked["target_ref"] == "release-4"
         assert locked["ref"] == "b" * 40
         assert locked["reference_kind"] == "tag"
