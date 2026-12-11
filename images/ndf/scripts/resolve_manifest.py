@@ -1406,6 +1406,11 @@ class ManifestLoader:
                             "descriptor": app["_descriptor_path"],
                             "descriptor_sha256": app["_descriptor_sha256"],
                             "package_dependencies": app.get("package_dependencies", []),
+                            **(
+                                {"descriptor_registry": app["_descriptor_provenance"]}
+                                if app.get("_descriptor_provenance")
+                                else {}
+                            ),
                         }
                         if app.get("_app_id")
                         else {}
