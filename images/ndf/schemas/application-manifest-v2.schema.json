@@ -245,6 +245,29 @@
           },
           {
             "type": "object",
+            "required": ["app_id", "release_version", "required"],
+            "properties": {
+              "app_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$"},
+              "release_version": {"type": "string", "minLength": 5},
+              "required": {"type": "boolean"},
+              "selected": {"type": "boolean"},
+              "target_ref": {"type": "string", "minLength": 1},
+              "install_order": {"type": "integer", "minimum": 0},
+              "notes": {"type": "string"}
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {"required": {"const": false}},
+                  "required": ["required"]
+                },
+                "then": {"required": ["selected"]}
+              }
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
             "required": [
               "name",
               "repository",
