@@ -48,13 +48,13 @@ def test_fetch_returns_descriptor_and_immutable_provenance():
     raw = json.dumps(descriptor).encode()
     fetcher, calls = make_fetcher(
         [
+            {"sha": "b" * 40},
             {
                 "type": "file",
                 "encoding": "base64",
                 "content": base64.b64encode(raw).decode(),
                 "sha": "a" * 40,
             },
-            [{"sha": "b" * 40}],
         ]
     )
 
@@ -76,6 +76,7 @@ def test_fetch_rejects_descriptor_identity_mismatch():
     ).encode()
     fetcher, _ = make_fetcher(
         [
+            {"sha": "b" * 40},
             {
                 "type": "file",
                 "encoding": "base64",
@@ -94,6 +95,7 @@ def test_fetch_rejects_invalid_registry_commit_sha():
     raw = json.dumps(descriptor).encode()
     fetcher, _ = make_fetcher(
         [
+            {"sha": "b" * 40},
             {
                 "type": "file",
                 "encoding": "base64",
