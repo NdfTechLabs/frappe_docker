@@ -48,6 +48,7 @@ class MarketplaceDescriptorFetcher:
         self.token = token or os.getenv("GITHUB_TOKEN")
         self.timeout = timeout
         self.opener = opener or urllib.request.urlopen
+        self._registry_commit_sha: str | None = None
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", self.repository):
             raise MarketplaceFetchError("Invalid configured marketplace repository.")
         if not self.ref or self.ref.strip() != self.ref or self.ref.startswith("-"):
@@ -105,6 +106,8 @@ class MarketplaceDescriptorFetcher:
         return f"https://api.github.com/repos/{owner}/{name}"
 
     def _resolve_registry_commit(self) -> str:
+        if self._registry_commit_sha:
+            return self._registry_commit_sha
         ref_url = f"{self._api_root()}/commits/{urllib.parse.quote(self.ref, safe='')}"
         ref_commit = self._request_json(ref_url)
         commit_sha = ref_commit.get("sha") if isinstance(ref_commit, dict) else None
@@ -112,6 +115,7 @@ class MarketplaceDescriptorFetcher:
             raise MarketplaceFetchError(
                 "Unable to resolve configured marketplace ref to a commit SHA."
             )
+        self._registry_commit_sha = commit_sha
         return commit_sha
 
     def fetch(self, app_id: str, source_ref: str) -> MarketplaceDescriptor:
@@ -130,7 +134,7 @@ class MarketplaceDescriptorFetcher:
         if item.get("encoding") != "base64" or not isinstance(item.get("content"), str):
             raise MarketplaceFetchError("Marketplace descriptor has unsupported content encoding.")
         try:
-            raw = base64.b64decode(item["content"], validate=True)
+            raw = base64.b64decode(item["content"], validate=False)
             descriptor = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise MarketplaceFetchError("Marketplace descriptor content is invalid.") from exc
@@ -223,4 +227,12 @@ class MarketplaceDescriptorFetcher:
             raise MarketplaceFetchError(
                 f"No published branch of {app_id} has a descriptor satisfying {constraint}."
             )
-        return max(compatible, key=lambda item: (item[0], item[1]))[1]
+        highest = max(version for version, _ in compatible)
+        matches = sorted(source_ref for version, source_ref in compatible if version == highest)
+        if len(matches) > 1:
+            raise MarketplaceFetchError(
+                f"Multiple branches of {app_id} publish compatible version {highest}: "
+                + ", ".join(matches)
+                + ". Select a source_ref explicitly in the manifest."
+            )
+        return matches[0]
