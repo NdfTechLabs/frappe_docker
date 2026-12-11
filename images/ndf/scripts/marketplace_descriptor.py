@@ -12,6 +12,8 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from semantic_version import NpmSpec, Version as SemVerVersion
+
 
 class MarketplaceFetchError(Exception):
     """Raised when a published Marketplace App Descriptor cannot be retrieved."""
@@ -124,7 +126,7 @@ class MarketplaceDescriptorFetcher:
     def fetch(self, app_id: str, release_version: str) -> MarketplaceDescriptor:
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", app_id or ""):
             raise MarketplaceFetchError("Invalid Marketplace app_id.")
-        if not re.fullmatch(r"[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?", release_version or ""):
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?", release_version or ""):
             raise MarketplaceFetchError("Invalid Marketplace release version.")
 
         path = f"marketplace/apps/{app_id}/{release_version}/descriptor.json"
@@ -150,7 +152,8 @@ class MarketplaceDescriptorFetcher:
             raise MarketplaceFetchError("Marketplace descriptor must be a JSON object.")
         if descriptor.get("app_id") != app_id:
             raise MarketplaceFetchError("Fetched descriptor app_id does not match the requested app.")
-        if descriptor.get("release", {}).get("version") != release_version:
+        release = descriptor.get("release")
+        if not isinstance(release, dict) or release.get("version") != release_version:
             raise MarketplaceFetchError("Fetched descriptor release version does not match the request.")
 
         commits_url = (
