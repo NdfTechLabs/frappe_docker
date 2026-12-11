@@ -253,7 +253,20 @@
           "type": "string",
           "minLength": 1
         },
-        "descriptor_sha256": {
+        "descriptor_sha256": {,
+        "descriptor_registry": {
+          "type": "object",
+          "required": ["repository", "requested_ref", "commit_sha", "path", "blob_sha", "sha256"],
+          "properties": {
+            "repository": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},
+            "requested_ref": {"type": "string", "minLength": 1},
+            "commit_sha": {"$ref": "#/$defs/gitCommit"},
+            "path": {"type": "string", "minLength": 1},
+            "blob_sha": {"$ref": "#/$defs/gitCommit"},
+            "sha256": {"$ref": "#/$defs/sha256"}
+          },
+          "additionalProperties": false
+        }
           "$ref": "#/$defs/sha256"
         }
       }
