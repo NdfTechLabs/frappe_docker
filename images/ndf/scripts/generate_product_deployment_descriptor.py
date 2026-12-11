@@ -315,6 +315,25 @@ def _build_descriptor(
                                 if item.get("name") == name
                                 and item.get("descriptor_sha256")
                             ),
+                **(
+                    {
+                        "descriptor_registry": next(
+                            (
+                                item.get("descriptor_registry")
+                                for item in lock.get("applications", [])
+                                if item.get("name") == name
+                                and item.get("descriptor_registry")
+                            ),
+                            None,
+                        )
+                    }
+                    if any(
+                        item.get("descriptor_registry")
+                        for item in lock.get("applications", [])
+                        if item.get("name") == name
+                    )
+                    else {}
+                ),
                             None,
                         )
                     }
