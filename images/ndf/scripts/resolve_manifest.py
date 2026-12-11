@@ -13,12 +13,14 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 try:
+    from .marketplace_descriptor import MarketplaceDescriptorFetcher, MarketplaceFetchError
     from .validate_descriptors import (
         DescriptorValidationError,
         collect_production_metadata_issues,
         validate_descriptor,
     )
 except ImportError:
+    from marketplace_descriptor import MarketplaceDescriptorFetcher, MarketplaceFetchError
     from validate_descriptors import (
         DescriptorValidationError,
         collect_production_metadata_issues,
@@ -58,6 +60,8 @@ class ManifestLoader:
         self.repository_root = self.manifests_dir.parents[2]
         self.schema_dir = self.manifests_dir.parent / "schemas"
         self._descriptor_cache = {}
+        self._marketplace_fetcher = None
+        self._marketplace_provenance = {}
 
     def resolve_path(self, manifest_path: str) -> Path:
         """Resolve a manifest path relative to the manifests root."""
@@ -382,6 +386,34 @@ class ManifestLoader:
         self._descriptor_cache[cache_key] = descriptor
         return descriptor, relative_path, checksum
 
+    def _fetch_marketplace_descriptor(self, app_id: str, release_version: str):
+        """Fetch and validate a published descriptor from the configured registry."""
+        if self._marketplace_fetcher is None:
+            self._marketplace_fetcher = MarketplaceDescriptorFetcher()
+        try:
+            fetched = self._marketplace_fetcher.fetch(app_id, release_version)
+            validate_descriptor(fetched.descriptor, self.schema_dir)
+        except (MarketplaceFetchError, DescriptorValidationError) as exc:
+            raise ManifestError(
+                f"Unable to consume Marketplace descriptor {app_id}@{release_version}: {exc}"
+            ) from exc
+        provenance = {
+            "repository": fetched.repository,
+            "requested_ref": fetched.requested_ref,
+            "commit_sha": fetched.commit_sha,
+            "path": fetched.path,
+            "blob_sha": fetched.blob_sha,
+            "sha256": fetched.sha256,
+        }
+        key = (app_id, release_version)
+        existing = self._marketplace_provenance.get(key)
+        if existing and existing != provenance:
+            raise ManifestError(
+                f"Marketplace descriptor provenance changed during resolution: {app_id}@{release_version}"
+            )
+        self._marketplace_provenance[key] = provenance
+        return fetched.descriptor, fetched.path, fetched.sha256, provenance
+
     def _collect_descriptor_package_requirements(
         self, descriptor: dict, target_runtime: dict, selected_optional: set[str]
     ) -> list[dict]:
@@ -644,10 +676,16 @@ class ManifestLoader:
 
         collect_legacy(manifest)
 
-        def add_descriptor(relative_path: str, entry: dict, owner: str) -> None:
-            descriptor, descriptor_path, checksum = self._load_app_descriptor(
-                relative_path
-            )
+        def add_descriptor(relative_path: str | None, entry: dict, owner: str) -> None:
+            provenance = None
+            if entry.get("app_id") and entry.get("release_version"):
+                descriptor, descriptor_path, checksum, provenance = self._fetch_marketplace_descriptor(
+                    entry["app_id"], entry["release_version"]
+                )
+            elif relative_path:
+                descriptor, descriptor_path, checksum = self._load_app_descriptor(relative_path)
+            else:
+                raise ManifestError("Marketplace application entry requires app_id and release_version.")
             app_id = descriptor["app_id"]
             bench_name = descriptor["app_module"]["bench_app_name"]
             existing = applications.get(bench_name)
@@ -721,6 +759,7 @@ class ManifestLoader:
                 "release_version": descriptor.get("release", {}).get("version"),
                 "descriptor": descriptor_path,
                 "descriptor_sha256": checksum,
+                "_descriptor_provenance": provenance,
             }
             applications[bench_name] = normalized
             app_ids[app_id] = bench_name
@@ -733,13 +772,13 @@ class ManifestLoader:
             for child in current.get("_loaded_capabilities", []):
                 collect_descriptors(child)
             for entry in current.get("applications", []):
-                if "descriptor" not in entry:
+                if "descriptor" not in entry and not (entry.get("app_id") and entry.get("release_version")):
                     continue
                 required = entry.get("required", False)
                 selected = entry.get("selected")
                 if not required and selected is not True:
                     continue
-                add_descriptor(entry["descriptor"], entry, current["id"])
+                add_descriptor(entry.get("descriptor"), entry, current["id"])
 
         collect_descriptors(manifest)
 
