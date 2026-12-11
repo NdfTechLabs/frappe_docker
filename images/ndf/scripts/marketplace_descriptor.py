@@ -133,10 +133,12 @@ class MarketplaceDescriptorFetcher:
         encoded_path = urllib.parse.quote(path, safe="/")
         owner, name = self.repository.split("/", 1)
         api_root = f"https://api.github.com/repos/{owner}/{name}"
-        contents_url = (
-            f"{api_root}/contents/{encoded_path}?ref="
-            f"{urllib.parse.quote(self.ref, safe='')}"
-        )
+        ref_url = f"{api_root}/commits/{urllib.parse.quote(self.ref, safe='')}"
+        ref_commit = self._request_json(ref_url)
+        commit_sha = ref_commit.get("sha") if isinstance(ref_commit, dict) else None
+        if not isinstance(commit_sha, str) or not re.fullmatch(r"[a-f0-9]{40}", commit_sha):
+            raise MarketplaceFetchError("Unable to resolve configured marketplace ref to a commit SHA.")
+        contents_url = f"{api_root}/contents/{encoded_path}?ref={commit_sha}"
         item = self._request_json(contents_url)
         if not isinstance(item, dict) or item.get("type") != "file":
             raise MarketplaceFetchError("Marketplace descriptor response is not a file.")
@@ -156,14 +158,6 @@ class MarketplaceDescriptorFetcher:
         if not isinstance(release, dict) or release.get("version") != release_version:
             raise MarketplaceFetchError("Fetched descriptor release version does not match the request.")
 
-        commits_url = (
-            f"{api_root}/commits?path={urllib.parse.quote(path, safe='/')}"
-            f"&sha={urllib.parse.quote(self.ref, safe='')}&per_page=1"
-        )
-        commits = self._request_json(commits_url)
-        if not isinstance(commits, list) or not commits:
-            raise MarketplaceFetchError("Unable to resolve marketplace descriptor commit provenance.")
-        commit_sha = commits[0].get("sha") if isinstance(commits[0], dict) else None
         blob_sha = item.get("sha")
         if not isinstance(commit_sha, str) or not re.fullmatch(r"[a-f0-9]{40}", commit_sha):
             raise MarketplaceFetchError("Marketplace returned an invalid descriptor commit SHA.")
