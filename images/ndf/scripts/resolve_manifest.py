@@ -855,12 +855,12 @@ class ManifestLoader:
                             None,
                         )
                     else:
-                        dep_release, dep_descriptor, _, _, _ = (
+                        dep_source_ref, dep_descriptor, _, _, _ = (
                             self._resolve_marketplace_dependency(dep_id, constraint)
                         )
                         add_descriptor(
                             None,
-                            {"app_id": dep_id, "source_ref": dep_release},
+                            {"app_id": dep_id, "source_ref": dep_source_ref},
                             f"descriptor:{parent_name}",
                         )
                         existing = applications.get(
