@@ -29,6 +29,52 @@ def copy_descriptor_tree(destination):
 
 
 class TestMarketplaceDescriptorSchemas:
+    def test_branch_oriented_v2_descriptor_validates_without_application_release(self):
+        descriptor = read_json(NDF_DIR / "descriptors" / "apps" / "dt_ecommerce.json")
+        descriptor.pop("release", None)
+        descriptor["descriptor_version"] = "2.0.0"
+        descriptor["source"].update(
+            {
+                "default_ref": "version-16",
+                "ref_type": "branch",
+                "install_strategy": "git_branch",
+            }
+        )
+        validate_descriptor(descriptor, SCHEMA_DIR)
+
+    @pytest.mark.parametrize(
+        "source_update",
+        [
+            {"ref_type": "tag", "install_strategy": "git_tag"},
+            {"ref_type": "branch", "install_strategy": "git_tag"},
+            {"ref_type": "tag", "install_strategy": "git_branch"},
+        ],
+    )
+    def test_v2_rejects_non_branch_installation_identity(self, source_update):
+        descriptor = read_json(NDF_DIR / "descriptors" / "apps" / "dt_ecommerce.json")
+        descriptor.pop("release", None)
+        descriptor["descriptor_version"] = "2.0.0"
+        descriptor["source"].update(
+            {
+                "default_ref": "version-16",
+                "ref_type": "branch",
+                "install_strategy": "git_branch",
+                **source_update,
+            }
+        )
+        with pytest.raises(
+            DescriptorValidationError, match="Descriptor schema validation failed"
+        ):
+            validate_descriptor(descriptor, SCHEMA_DIR)
+
+    def test_unsupported_descriptor_contract_version_is_rejected(self):
+        descriptor = read_json(NDF_DIR / "descriptors" / "apps" / "dt_ecommerce.json")
+        descriptor["descriptor_version"] = "3.0.0"
+        with pytest.raises(
+            DescriptorValidationError, match="Unsupported Marketplace App Descriptor version"
+        ):
+            validate_descriptor(descriptor, SCHEMA_DIR)
+
     def test_representative_descriptor_fixtures_validate(self):
         for path in sorted((NDF_DIR / "descriptors" / "apps").glob("*.json")):
             descriptor = read_json(path)
