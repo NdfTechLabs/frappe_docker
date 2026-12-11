@@ -239,6 +239,10 @@ def cli_environment(tmp_path):
         scripts_dir / "resolve_manifest.py",
     )
     shutil.copy2(
+        project_ndf_dir / "scripts" / "marketplace_descriptor.py",
+        scripts_dir / "marketplace_descriptor.py",
+    )
+    shutil.copy2(
         project_ndf_dir / "scripts" / "validate_descriptors.py",
         scripts_dir / "validate_descriptors.py",
     )
