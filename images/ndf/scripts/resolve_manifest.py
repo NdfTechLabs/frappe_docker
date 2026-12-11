@@ -414,6 +414,23 @@ class ManifestLoader:
         self._marketplace_provenance[key] = provenance
         return fetched.descriptor, fetched.path, fetched.sha256, provenance
 
+    def _resolve_marketplace_dependency(self, app_id: str, constraint: str) -> tuple[str, dict, str, str, dict]:
+        """Resolve a dependency range to a published release and fetch its descriptor."""
+        if self._marketplace_fetcher is None:
+            self._marketplace_fetcher = MarketplaceDescriptorFetcher()
+        try:
+            release_version = self._marketplace_fetcher.resolve_compatible_version(
+                app_id, constraint
+            )
+        except MarketplaceFetchError as exc:
+            raise ManifestError(
+                f"Unable to resolve Marketplace dependency {app_id} ({constraint}): {exc}"
+            ) from exc
+        descriptor, path, checksum, provenance = self._fetch_marketplace_descriptor(
+            app_id, release_version
+        )
+        return release_version, descriptor, path, checksum, provenance
+
     def _collect_descriptor_package_requirements(
         self, descriptor: dict, target_runtime: dict, selected_optional: set[str]
     ) -> list[dict]:
@@ -806,11 +823,19 @@ class ManifestLoader:
                         None,
                     )
                 if existing is None:
-                    canonical_path = f"images/ndf/descriptors/apps/{dep_id}.json"
-                    dep_descriptor, dep_path, dep_checksum = self._load_app_descriptor(
-                        canonical_path
+                    constraint = dependency.get("version")
+                    if not isinstance(constraint, str) or not constraint:
+                        raise ManifestError(
+                            f"{parent_name} dependency '{dep_id}' has no release constraint."
+                        )
+                    dep_release, dep_descriptor, _, _, _ = (
+                        self._resolve_marketplace_dependency(dep_id, constraint)
                     )
-                    add_descriptor(canonical_path, {}, f"descriptor:{parent_name}")
+                    add_descriptor(
+                        None,
+                        {"app_id": dep_id, "release_version": dep_release},
+                        f"descriptor:{parent_name}",
+                    )
                     existing = applications.get(
                         dep_descriptor["app_module"]["bench_app_name"]
                     )
