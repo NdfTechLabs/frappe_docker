@@ -13,12 +13,14 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 try:
+    from .marketplace_descriptor import MarketplaceDescriptorFetcher, MarketplaceFetchError
     from .validate_descriptors import (
         DescriptorValidationError,
         collect_production_metadata_issues,
         validate_descriptor,
     )
 except ImportError:
+    from marketplace_descriptor import MarketplaceDescriptorFetcher, MarketplaceFetchError
     from validate_descriptors import (
         DescriptorValidationError,
         collect_production_metadata_issues,
@@ -58,6 +60,8 @@ class ManifestLoader:
         self.repository_root = self.manifests_dir.parents[2]
         self.schema_dir = self.manifests_dir.parent / "schemas"
         self._descriptor_cache = {}
+        self._marketplace_fetcher = None
+        self._marketplace_provenance = {}
 
     def resolve_path(self, manifest_path: str) -> Path:
         """Resolve a manifest path relative to the manifests root."""
@@ -382,6 +386,51 @@ class ManifestLoader:
         self._descriptor_cache[cache_key] = descriptor
         return descriptor, relative_path, checksum
 
+    def _fetch_marketplace_descriptor(self, app_id: str, release_version: str):
+        """Fetch and validate a published descriptor from the configured registry."""
+        if self._marketplace_fetcher is None:
+            self._marketplace_fetcher = MarketplaceDescriptorFetcher()
+        try:
+            fetched = self._marketplace_fetcher.fetch(app_id, release_version)
+            validate_descriptor(fetched.descriptor, self.schema_dir)
+        except (MarketplaceFetchError, DescriptorValidationError) as exc:
+            raise ManifestError(
+                f"Unable to consume Marketplace descriptor {app_id}@{release_version}: {exc}"
+            ) from exc
+        provenance = {
+            "repository": fetched.repository,
+            "requested_ref": fetched.requested_ref,
+            "commit_sha": fetched.commit_sha,
+            "path": fetched.path,
+            "blob_sha": fetched.blob_sha,
+            "sha256": fetched.sha256,
+        }
+        key = (app_id, release_version)
+        existing = self._marketplace_provenance.get(key)
+        if existing and existing != provenance:
+            raise ManifestError(
+                f"Marketplace descriptor provenance changed during resolution: {app_id}@{release_version}"
+            )
+        self._marketplace_provenance[key] = provenance
+        return fetched.descriptor, fetched.path, fetched.sha256, provenance
+
+    def _resolve_marketplace_dependency(self, app_id: str, constraint: str) -> tuple[str, dict, str, str, dict]:
+        """Resolve a dependency range to a published release and fetch its descriptor."""
+        if self._marketplace_fetcher is None:
+            self._marketplace_fetcher = MarketplaceDescriptorFetcher()
+        try:
+            release_version = self._marketplace_fetcher.resolve_compatible_version(
+                app_id, constraint
+            )
+        except MarketplaceFetchError as exc:
+            raise ManifestError(
+                f"Unable to resolve Marketplace dependency {app_id} ({constraint}): {exc}"
+            ) from exc
+        descriptor, path, checksum, provenance = self._fetch_marketplace_descriptor(
+            app_id, release_version
+        )
+        return release_version, descriptor, path, checksum, provenance
+
     def _collect_descriptor_package_requirements(
         self, descriptor: dict, target_runtime: dict, selected_optional: set[str]
     ) -> list[dict]:
@@ -644,10 +693,16 @@ class ManifestLoader:
 
         collect_legacy(manifest)
 
-        def add_descriptor(relative_path: str, entry: dict, owner: str) -> None:
-            descriptor, descriptor_path, checksum = self._load_app_descriptor(
-                relative_path
-            )
+        def add_descriptor(relative_path: str | None, entry: dict, owner: str) -> None:
+            provenance = None
+            if entry.get("app_id") and entry.get("release_version"):
+                descriptor, descriptor_path, checksum, provenance = self._fetch_marketplace_descriptor(
+                    entry["app_id"], entry["release_version"]
+                )
+            elif relative_path:
+                descriptor, descriptor_path, checksum = self._load_app_descriptor(relative_path)
+            else:
+                raise ManifestError("Marketplace application entry requires app_id and release_version.")
             app_id = descriptor["app_id"]
             bench_name = descriptor["app_module"]["bench_app_name"]
             existing = applications.get(bench_name)
@@ -721,6 +776,7 @@ class ManifestLoader:
                 "release_version": descriptor.get("release", {}).get("version"),
                 "descriptor": descriptor_path,
                 "descriptor_sha256": checksum,
+                "_descriptor_provenance": provenance,
             }
             applications[bench_name] = normalized
             app_ids[app_id] = bench_name
@@ -733,16 +789,15 @@ class ManifestLoader:
             for child in current.get("_loaded_capabilities", []):
                 collect_descriptors(child)
             for entry in current.get("applications", []):
-                if "descriptor" not in entry:
+                if "descriptor" not in entry and not (entry.get("app_id") and entry.get("release_version")):
                     continue
                 required = entry.get("required", False)
                 selected = entry.get("selected")
                 if not required and selected is not True:
                     continue
-                add_descriptor(entry["descriptor"], entry, current["id"])
+                add_descriptor(entry.get("descriptor"), entry, current["id"])
 
         collect_descriptors(manifest)
-
         # Close required descriptor dependencies using the canonical app_id filename.
         index = 0
         while index < len(pending_descriptors):
@@ -767,14 +822,48 @@ class ManifestLoader:
                         None,
                     )
                 if existing is None:
-                    canonical_path = f"images/ndf/descriptors/apps/{dep_id}.json"
-                    dep_descriptor, dep_path, dep_checksum = self._load_app_descriptor(
-                        canonical_path
+                    constraint = dependency.get("version")
+                    if not isinstance(constraint, str) or not constraint:
+                        raise ManifestError(
+                            f"{parent_name} dependency '{dep_id}' has no release constraint."
+                        )
+                    # Prefer an explicitly supplied local descriptor when present.
+                    # This preserves offline/local-manifest workflows; the Marketplace
+                    # registry is the fallback for dependencies not vendored locally.
+                    local_descriptor = (
+                        Path("images")
+                        / "ndf"
+                        / "descriptors"
+                        / "apps"
+                        / f"{dep_id}.json"
                     )
-                    add_descriptor(canonical_path, {}, f"descriptor:{parent_name}")
-                    existing = applications.get(
-                        dep_descriptor["app_module"]["bench_app_name"]
-                    )
+                    local_descriptor_path = self.repository_root / local_descriptor
+                    if local_descriptor_path.is_file():
+                        add_descriptor(
+                            local_descriptor.as_posix(),
+                            {},
+                            f"descriptor:{parent_name}",
+                        )
+                        existing = next(
+                            (
+                                item
+                                for item in applications.values()
+                                if item.get("_app_id") == dep_id
+                            ),
+                            None,
+                        )
+                    else:
+                        dep_release, dep_descriptor, _, _, _ = (
+                            self._resolve_marketplace_dependency(dep_id, constraint)
+                        )
+                        add_descriptor(
+                            None,
+                            {"app_id": dep_id, "release_version": dep_release},
+                            f"descriptor:{parent_name}",
+                        )
+                        existing = applications.get(
+                            dep_descriptor["app_module"]["bench_app_name"]
+                        )
                 if existing is None:
                     raise ManifestError(
                         f"{parent_name} requires unresolved Bench app dependency '{dep_id}'."
@@ -1367,6 +1456,11 @@ class ManifestLoader:
                             "descriptor": app["_descriptor_path"],
                             "descriptor_sha256": app["_descriptor_sha256"],
                             "package_dependencies": app.get("package_dependencies", []),
+                            **(
+                                {"descriptor_registry": app["_descriptor_provenance"]}
+                                if app.get("_descriptor_provenance")
+                                else {}
+                            ),
                         }
                         if app.get("_app_id")
                         else {}
@@ -1528,8 +1622,7 @@ class ManifestLoader:
 
             if not re.fullmatch(r"[a-fA-F0-9]{64}", expected_sha256):
                 raise ManifestError(
-                    f"Invalid SHA-256 checksum for manifest: {relative_path}"
-                )
+                    f"Invalid SHA-256 checksum for manifest: {relative_path}"                )
 
             source_path = self.resolve_path(relative_path)
 
@@ -1654,6 +1747,23 @@ class ManifestLoader:
                     raise ManifestError(
                         f"Application '{name}' has incomplete Marketplace descriptor identity."
                     )
+                registry = app.get("descriptor_registry")
+                if registry is not None:
+                    if (
+                        not isinstance(registry, dict)
+                        or not isinstance(registry.get("repository"), str)
+                        or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", registry["repository"])
+                        or not isinstance(registry.get("requested_ref"), str)
+                        or not isinstance(registry.get("path"), str)
+                        or not isinstance(registry.get("commit_sha"), str)
+                        or not re.fullmatch(r"[a-fA-F0-9]{40}", registry["commit_sha"])
+                        or not isinstance(registry.get("blob_sha"), str)
+                        or not re.fullmatch(r"[a-fA-F0-9]{40}", registry["blob_sha"])
+                        or registry.get("sha256") != app.get("descriptor_sha256")
+                    ):
+                        raise ManifestError(
+                            f"Application '{name}' has invalid marketplace descriptor provenance."
+                        )
                 release_version = app.get("release_version")
                 if release_version is not None:
                     try:
