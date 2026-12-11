@@ -1723,6 +1723,23 @@ class ManifestLoader:
                     raise ManifestError(
                         f"Application '{name}' has incomplete Marketplace descriptor identity."
                     )
+                registry = app.get("descriptor_registry")
+                if registry is not None:
+                    if (
+                        not isinstance(registry, dict)
+                        or not isinstance(registry.get("repository"), str)
+                        or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", registry["repository"])
+                        or not isinstance(registry.get("requested_ref"), str)
+                        or not isinstance(registry.get("path"), str)
+                        or not isinstance(registry.get("commit_sha"), str)
+                        or not re.fullmatch(r"[a-fA-F0-9]{40}", registry["commit_sha"])
+                        or not isinstance(registry.get("blob_sha"), str)
+                        or not re.fullmatch(r"[a-fA-F0-9]{40}", registry["blob_sha"])
+                        or registry.get("sha256") != app.get("descriptor_sha256")
+                    ):
+                        raise ManifestError(
+                            f"Application '{name}' has invalid marketplace descriptor provenance."
+                        )
                 release_version = app.get("release_version")
                 if release_version is not None:
                     try:
