@@ -113,7 +113,7 @@ def test_resolve_compatible_version_selects_highest_matching_release():
 
 def test_resolve_compatible_version_fails_when_no_release_matches():
     fetcher, _ = make_fetcher(
-        [{"type": "dir", "name": "2.0.0"}]
+        [[{"type": "dir", "name": "2.0.0"}]]
     )
 
     with pytest.raises(MarketplaceFetchError, match="No published release"):
