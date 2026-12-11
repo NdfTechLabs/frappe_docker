@@ -1,6 +1,5 @@
 import base64
 import json
-from contextlib import contextmanager
 
 import pytest
 
@@ -91,20 +90,7 @@ def test_fetch_rejects_descriptor_identity_mismatch():
 
 
 def test_fetch_rejects_invalid_registry_commit_sha():
-    descriptor = {"app_id": "sample_app", "release": {"version": "1.2.3"}}
-    raw = json.dumps(descriptor).encode()
-    fetcher, _ = make_fetcher(
-        [
-            {"sha": "b" * 40},
-            {
-                "type": "file",
-                "encoding": "base64",
-                "content": base64.b64encode(raw).decode(),
-                "sha": "a" * 40,
-            },
-            [{"sha": "not-a-commit"}],
-        ]
-    )
+    fetcher, _ = make_fetcher([{"sha": "not-a-commit"}])
 
     with pytest.raises(MarketplaceFetchError, match="commit SHA"):
         fetcher.fetch("sample_app", "1.2.3")
