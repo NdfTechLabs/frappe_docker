@@ -84,6 +84,43 @@ class MarketplaceDescriptorFetcher:
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise MarketplaceFetchError("Marketplace API returned invalid JSON.") from exc
 
+    def resolve_compatible_version(self, app_id: str, constraint: str) -> str:
+        """Select the highest published SemVer release satisfying a dependency range."""
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", app_id or ""):
+            raise MarketplaceFetchError("Invalid Marketplace app_id.")
+        try:
+            spec = NpmSpec(constraint)
+        except (TypeError, ValueError) as exc:
+            raise MarketplaceFetchError(
+                f"Invalid Marketplace release constraint for {app_id}: {constraint}"
+            ) from exc
+        owner, name = self.repository.split("/", 1)
+        path = f"marketplace/apps/{app_id}"
+        url = (
+            f"https://api.github.com/repos/{owner}/{name}/contents/{path}"
+            f"?ref={urllib.parse.quote(self.ref, safe='')}"
+        )
+        entries = self._request_json(url)
+        if not isinstance(entries, list):
+            raise MarketplaceFetchError(
+                f"Marketplace release catalogue is unavailable for {app_id}."
+            )
+        compatible = []
+        for item in entries:
+            if not isinstance(item, dict) or item.get("type") != "dir":
+                continue
+            try:
+                version = SemVerVersion(item.get("name", ""))
+            except ValueError:
+                continue
+            if version in spec:
+                compatible.append(version)
+        if not compatible:
+            raise MarketplaceFetchError(
+                f"No published release of {app_id} satisfies {constraint}."
+            )
+        return str(max(compatible))
+
     def fetch(self, app_id: str, release_version: str) -> MarketplaceDescriptor:
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", app_id or ""):
             raise MarketplaceFetchError("Invalid Marketplace app_id.")
