@@ -798,7 +798,6 @@ class ManifestLoader:
                 add_descriptor(entry.get("descriptor"), entry, current["id"])
 
         collect_descriptors(manifest)
-
         # Close required descriptor dependencies using the canonical app_id filename.
         index = 0
         while index < len(pending_descriptors):
@@ -828,17 +827,43 @@ class ManifestLoader:
                         raise ManifestError(
                             f"{parent_name} dependency '{dep_id}' has no release constraint."
                         )
-                    dep_release, dep_descriptor, _, _, _ = (
-                        self._resolve_marketplace_dependency(dep_id, constraint)
+                    # Prefer an explicitly supplied local descriptor when present.
+                    # This preserves offline/local-manifest workflows; the Marketplace
+                    # registry is the fallback for dependencies not vendored locally.
+                    local_descriptor = (
+                        Path("images")
+                        / "ndf"
+                        / "descriptors"
+                        / "apps"
+                        / f"{dep_id}.json"
                     )
-                    add_descriptor(
-                        None,
-                        {"app_id": dep_id, "release_version": dep_release},
-                        f"descriptor:{parent_name}",
-                    )
-                    existing = applications.get(
-                        dep_descriptor["app_module"]["bench_app_name"]
-                    )
+                    local_descriptor_path = self.repository_root / local_descriptor
+                    if local_descriptor_path.is_file():
+                        add_descriptor(
+                            local_descriptor.as_posix(),
+                            {},
+                            f"descriptor:{parent_name}",
+                        )
+                        existing = next(
+                            (
+                                item
+                                for item in applications.values()
+                                if item.get("_app_id") == dep_id
+                            ),
+                            None,
+                        )
+                    else:
+                        dep_release, dep_descriptor, _, _, _ = (
+                            self._resolve_marketplace_dependency(dep_id, constraint)
+                        )
+                        add_descriptor(
+                            None,
+                            {"app_id": dep_id, "release_version": dep_release},
+                            f"descriptor:{parent_name}",
+                        )
+                        existing = applications.get(
+                            dep_descriptor["app_module"]["bench_app_name"]
+                        )
                 if existing is None:
                     raise ManifestError(
                         f"{parent_name} requires unresolved Bench app dependency '{dep_id}'."
@@ -1597,8 +1622,7 @@ class ManifestLoader:
 
             if not re.fullmatch(r"[a-fA-F0-9]{64}", expected_sha256):
                 raise ManifestError(
-                    f"Invalid SHA-256 checksum for manifest: {relative_path}"
-                )
+                    f"Invalid SHA-256 checksum for manifest: {relative_path}"                )
 
             source_path = self.resolve_path(relative_path)
 
