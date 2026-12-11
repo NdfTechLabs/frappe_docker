@@ -273,9 +273,6 @@ def _build_descriptor(
         item["name"]: item for item in provenance.get("repositories", [])
     }
     applications = []
-    locked_applications = {
-        item.get("name"): item for item in lock.get("applications", [])
-    }
     for app in inventory.get("applications", []):
         name = _require_string(app.get("name"), "Application name")
         source = provenance_by_name.get(name)
@@ -284,21 +281,52 @@ def _build_descriptor(
                 f"Source provenance does not confirm actual commit for {name}."
             )
         source_tree = source.get("source_tree", {})
-        record = {
-            "app_name": name,
-            "repository": app["repository"],
-            "requested_ref": app["requested_ref"],
-            "actual_commit": app["actual_commit"],
-            "source_tree_sha256": source_tree.get("sha256"),
-        }
-        locked_app = locked_applications.get(name, {})
-        if locked_app.get("descriptor"):
-            record["descriptor_path"] = locked_app["descriptor"]
-        if locked_app.get("descriptor_sha256"):
-            record["descriptor_sha256"] = locked_app["descriptor_sha256"]
-        if locked_app.get("descriptor_registry"):
-            record["descriptor_registry"] = locked_app["descriptor_registry"]
-        applications.append(record)
+        applications.append(
+            {
+                "app_name": name,
+                "repository": app["repository"],
+                "requested_ref": app["requested_ref"],
+                "actual_commit": app["actual_commit"],
+                "source_tree_sha256": source_tree.get("sha256"),
+                **(
+                    {
+                        "descriptor_path": next(
+                            (
+                                item.get("descriptor")
+                                for item in lock.get("applications", [])
+                                if item.get("name") == name and item.get("descriptor")
+                            ),
+                            None,
+                        )
+                    }
+                    if any(
+                        item.get("descriptor")
+                        for item in lock.get("applications", [])
+                        if item.get("name") == name
+                    )
+                    else {}
+                ),
+                **(
+                    {
+                        "descriptor_sha256": next(
+                            (
+                                item.get("descriptor_sha256")
+                                for item in lock.get("applications", [])
+                                if item.get("name") == name
+                                and item.get("descriptor_sha256")
+                            ),
+                            None,
+                        )
+                    }
+                    if any(
+                        item.get("descriptor_sha256")
+                        for item in lock.get("applications", [])
+                        if item.get("name") == name
+                    )
+                    else {}
+                ),
+            }
+        )
     applications.sort(key=lambda item: item["app_name"])
 
     verified_services = {
