@@ -155,6 +155,17 @@ def test_resolve_compatible_branch_fails_when_no_branch_matches():
         fetcher.resolve_compatible_branch("sample_app", "^1.0.0")
 
 
+def test_resolve_compatible_branch_rejects_ambiguous_highest_version():
+    fetcher, _ = make_fetcher([])
+    fetcher.list_source_refs = lambda app_id: ["version-16", "stable"]
+    fetcher.fetch = lambda app_id, source_ref: SimpleNamespace(
+        descriptor=descriptor(app_id, source_ref, "1.5.0")
+    )
+
+    with pytest.raises(MarketplaceFetchError, match="Multiple branches"):
+        fetcher.resolve_compatible_branch("sample_app", "^1.0.0")
+
+
 def test_list_source_refs_discovers_nested_branch_refs():
     fetcher, calls = make_fetcher(
         [
