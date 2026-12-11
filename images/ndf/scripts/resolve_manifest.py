@@ -386,16 +386,16 @@ class ManifestLoader:
         self._descriptor_cache[cache_key] = descriptor
         return descriptor, relative_path, checksum
 
-    def _fetch_marketplace_descriptor(self, app_id: str, release_version: str):
-        """Fetch and validate a published descriptor from the configured registry."""
+    def _fetch_marketplace_descriptor(self, app_id: str, source_ref: str):
+        """Fetch and validate the rolling descriptor for an app source branch."""
         if self._marketplace_fetcher is None:
             self._marketplace_fetcher = MarketplaceDescriptorFetcher()
         try:
-            fetched = self._marketplace_fetcher.fetch(app_id, release_version)
+            fetched = self._marketplace_fetcher.fetch(app_id, source_ref)
             validate_descriptor(fetched.descriptor, self.schema_dir)
         except (MarketplaceFetchError, DescriptorValidationError) as exc:
             raise ManifestError(
-                f"Unable to consume Marketplace descriptor {app_id}@{release_version}: {exc}"
+                f"Unable to consume Marketplace descriptor {app_id}@{source_ref}: {exc}"
             ) from exc
         provenance = {
             "repository": fetched.repository,
@@ -405,21 +405,21 @@ class ManifestLoader:
             "blob_sha": fetched.blob_sha,
             "sha256": fetched.sha256,
         }
-        key = (app_id, release_version)
+        key = (app_id, source_ref)
         existing = self._marketplace_provenance.get(key)
         if existing and existing != provenance:
             raise ManifestError(
-                f"Marketplace descriptor provenance changed during resolution: {app_id}@{release_version}"
+                f"Marketplace descriptor provenance changed during resolution: {app_id}@{source_ref}"
             )
         self._marketplace_provenance[key] = provenance
         return fetched.descriptor, fetched.path, fetched.sha256, provenance
 
     def _resolve_marketplace_dependency(self, app_id: str, constraint: str) -> tuple[str, dict, str, str, dict]:
-        """Resolve a dependency range to a published release and fetch its descriptor."""
+        """Resolve a dependency range to a compatible rolling source branch."""
         if self._marketplace_fetcher is None:
             self._marketplace_fetcher = MarketplaceDescriptorFetcher()
         try:
-            release_version = self._marketplace_fetcher.resolve_compatible_version(
+            source_ref = self._marketplace_fetcher.resolve_compatible_branch(
                 app_id, constraint
             )
         except MarketplaceFetchError as exc:
@@ -427,9 +427,9 @@ class ManifestLoader:
                 f"Unable to resolve Marketplace dependency {app_id} ({constraint}): {exc}"
             ) from exc
         descriptor, path, checksum, provenance = self._fetch_marketplace_descriptor(
-            app_id, release_version
+            app_id, source_ref
         )
-        return release_version, descriptor, path, checksum, provenance
+        return source_ref, descriptor, path, checksum, provenance
 
     def _collect_descriptor_package_requirements(
         self, descriptor: dict, target_runtime: dict, selected_optional: set[str]
@@ -695,14 +695,14 @@ class ManifestLoader:
 
         def add_descriptor(relative_path: str | None, entry: dict, owner: str) -> None:
             provenance = None
-            if entry.get("app_id") and entry.get("release_version"):
+            if entry.get("app_id") and entry.get("source_ref"):
                 descriptor, descriptor_path, checksum, provenance = self._fetch_marketplace_descriptor(
-                    entry["app_id"], entry["release_version"]
+                    entry["app_id"], entry["source_ref"]
                 )
             elif relative_path:
                 descriptor, descriptor_path, checksum = self._load_app_descriptor(relative_path)
             else:
-                raise ManifestError("Marketplace application entry requires app_id and release_version.")
+                raise ManifestError("Marketplace application entry requires app_id and source_ref, or a local descriptor path.")
             app_id = descriptor["app_id"]
             bench_name = descriptor["app_module"]["bench_app_name"]
             existing = applications.get(bench_name)
@@ -766,6 +766,7 @@ class ManifestLoader:
                 "compatibility_status": descriptor["compatibility"]["status"],
                 "_app_id": app_id,
                 "_release_version": descriptor.get("release", {}).get("version"),
+                "_source_ref": descriptor.get("source", {}).get("default_ref"),
                 "_descriptor_path": descriptor_path,
                 "_descriptor_sha256": checksum,
                 "_descriptor": descriptor,
@@ -774,6 +775,7 @@ class ManifestLoader:
                 "_source_manifest": owner,
                 "app_id": app_id,
                 "release_version": descriptor.get("release", {}).get("version"),
+                "source_ref": descriptor.get("source", {}).get("default_ref"),
                 "descriptor": descriptor_path,
                 "descriptor_sha256": checksum,
                 "_descriptor_provenance": provenance,
@@ -789,7 +791,7 @@ class ManifestLoader:
             for child in current.get("_loaded_capabilities", []):
                 collect_descriptors(child)
             for entry in current.get("applications", []):
-                if "descriptor" not in entry and not (entry.get("app_id") and entry.get("release_version")):
+                if "descriptor" not in entry and not (entry.get("app_id") and entry.get("source_ref")):
                     continue
                 required = entry.get("required", False)
                 selected = entry.get("selected")
@@ -858,7 +860,7 @@ class ManifestLoader:
                         )
                         add_descriptor(
                             None,
-                            {"app_id": dep_id, "release_version": dep_release},
+                            {"app_id": dep_id, "source_ref": dep_release},
                             f"descriptor:{parent_name}",
                         )
                         existing = applications.get(
@@ -1453,6 +1455,7 @@ class ManifestLoader:
                         {
                             "app_id": app["_app_id"],
                             "release_version": app.get("_release_version"),
+                            "source_ref": app.get("_source_ref"),
                             "descriptor": app["_descriptor_path"],
                             "descriptor_sha256": app["_descriptor_sha256"],
                             "package_dependencies": app.get("package_dependencies", []),
@@ -2079,6 +2082,7 @@ class ManifestLoader:
                     "compatibility_status",
                     "app_id",
                     "release_version",
+                    "source_ref",
                     "descriptor",
                     "descriptor_sha256",
                     "package_dependencies",
@@ -2256,6 +2260,7 @@ class ManifestLoader:
             "compatibility_status",
             "app_id",
             "release_version",
+            "source_ref",
             "descriptor",
             "descriptor_sha256",
             "package_dependencies",
